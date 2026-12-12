@@ -30,15 +30,17 @@ class SessionStore:
     def resolve(self, path: Path, token: str) -> dict | None:
         if not token:
             return None
+        # 鉴权是高频只读路径：过期判定直接放进 SQL，不再每次请求都做一次
+        # DELETE 写事务（压测时那条 purge 写锁曾把并发鉴权顶成 database is locked）。
+        moment = isoformat(utc_now())
         with DeskConnection(path) as con:
-            self.purge(con)
             row = con.one(
                 """
                 SELECT s.token, s.badge, s.expires_at, f.display_name, f.desk, f.id AS staff_id
                 FROM session_tokens s
                 JOIN staff f ON f.id = s.staff_id
-                WHERE s.token = ?
+                WHERE s.token = ? AND s.expires_at > ?
                 """,
-                (token,),
+                (token, moment),
             )
             return row

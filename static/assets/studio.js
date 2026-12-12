@@ -13,9 +13,10 @@ createApp({
     const onAir = ref([]);
     const scrap = ref([]);
     const power = ref([]);
+    const stats = ref({ route: "B_PRECISE_QUARANTINE", on_air_total: 0, scrap_total: 0, crc_fail_total: 0 });
     const preview = ref(null);
     const selectedId = ref(0);
-    const form = ref({ reel_no: "JW-LIVE-01", hex_body: "", note: "" });
+    const form = ref({ reel_no: "RW-CRC-01", hex_body: "", note: "" });
 
     function authHeaders() {
       return {
@@ -53,6 +54,18 @@ createApp({
       onAir.value = await api("/api/studio/on-air");
       scrap.value = await api("/api/studio/scrap");
       power.value = await api("/api/studio/power");
+      try {
+        stats.value = await api("/api/studio/stats");
+      } catch (error) {
+        // 旧后端没有 stats 时不拖垮主屏，计数回退到列表长度
+        stats.value = {
+          route: "B_PRECISE_QUARANTINE",
+          reels_total: reels.value.length,
+          on_air_total: onAir.value.length,
+          scrap_total: scrap.value.length,
+          crc_fail_total: scrap.value.filter((t) => t.reason_code === "CRC_FAIL").length,
+        };
+      }
     }
 
     async function doLogin() {
@@ -144,38 +157,48 @@ createApp({
     });
 
     return {
-      token, user, badge, pin, err, busy, reels, onAir, scrap, power,
+      token, user, badge, pin, err, busy, reels, onAir, scrap, power, stats,
       preview, selectedId, form, doLogin, logout, pick, decode, push,
     };
   },
   template: `
-    <div v-if="!user" class="gate">
-      <form class="gate-card" @submit.prevent="doLogin">
-        <p class="eyebrow">RIBWAVE</p>
+    <div v-if="!user" class="gate" data-testid="login-page">
+      <form class="gate-card" data-testid="login-form" @submit.prevent="doLogin">
+        <p class="eyebrow">RIBWAVE · ribwave-01</p>
         <h1>江岸发射台</h1>
-        <p class="lede">单屏机房：左带轴时间线 · 中组块作曲 · 右功率针/在播/废组。没有五页签。</p>
+        <p class="lede">夜班值机单屏：登录条 · 组块作曲 · 带轴时间线 · 正式播出册 · 废组匣与发射功率针同屏核对。既定路线：CRC 坏组精准剥废、绝不入册。</p>
         <label>工号</label>
-        <input v-model="badge" autocomplete="username" />
+        <input v-model="badge" data-testid="badge-input" autocomplete="username" />
         <label>口令</label>
-        <input v-model="pin" type="password" autocomplete="current-password" />
+        <input v-model="pin" data-testid="pin-input" type="password" autocomplete="current-password" />
         <p class="err">{{ err }}</p>
-        <button class="primary" type="submit" :disabled="busy">进入机房</button>
+        <button class="primary" data-testid="login-button" type="submit" :disabled="busy">进入机房</button>
+        <p class="hint">值班工号 rib01 / 口令 rib01（备值 rib02 / rib02）</p>
       </form>
     </div>
     <div v-else class="desk desk-tri">
-      <header class="topbar">
+      <header class="topbar" data-testid="login-bar">
         <div class="brand">
           <strong>江岸发射台</strong>
-          <span>{{ user.desk }} · {{ user.display_name }} · 三栏同屏</span>
+          <span>{{ user.desk }} · {{ user.display_name }} · 登录条 {{ user.badge }} · 三栏同屏</span>
         </div>
         <div class="row">
           <span class="err">{{ err }}</span>
-          <span class="who">{{ user.badge }}</span>
-          <button class="ghost" type="button" @click="logout">交班</button>
+          <span class="who">工号 {{ user.badge }}</span>
+          <button class="ghost" type="button" @click="logout">交班退出</button>
         </div>
       </header>
+      <div class="route-banner" data-testid="route-banner">
+        <span class="route-chip">既定路线 · 乙（精准剥废，不连坐）</span>
+        <span class="route-rule">块校验失败禁入正式播出册：失配分组精准剥入废组匣并持久化计数；同批四块全过的合规分组照常入册。</span>
+        <span class="route-counts">
+          正式册 <b data-testid="banner-air">{{ stats.on_air_total }}</b>
+          · 废组匣 <b data-testid="banner-scrap">{{ stats.scrap_total }}</b>
+          · CRC 拒入 <b data-testid="banner-crc">{{ stats.crc_fail_total }}</b>
+        </span>
+      </div>
       <main class="stage tri">
-        <reel-lane :reels="reels" :selected-id="selectedId" @pick="pick"></reel-lane>
+        <reel-lane :reels="reels" :selected-id="selectedId" :total="stats.reels_total" @pick="pick"></reel-lane>
         <block-deck
           heading="组块作曲台"
           :form="form"
@@ -185,7 +208,7 @@ createApp({
           @decode="decode"
           @push="push"
         ></block-deck>
-        <meter-rail :power="power" :on-air="onAir" :scrap="scrap"></meter-rail>
+        <meter-rail :power="power" :on-air="onAir" :scrap="scrap" :stats="stats"></meter-rail>
       </main>
     </div>
   `,

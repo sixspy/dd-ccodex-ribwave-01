@@ -1,13 +1,14 @@
 """江岸发射台路由。
 
-路径固定在 /api/studio 下：登录、当前值机、带轴、推进、解码、在播、废组、功率。
+路径固定在 /api/studio 下：登录、当前值机、带轴、推进、解码、在播、废组、功率、计数。
 """
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -44,9 +45,12 @@ def build_router(settings: Settings):
         return staff
 
     @router.get("/api/studio/reels")
-    def studio_reels(staff: dict = Depends(require_staff)) -> list:
+    def studio_reels(
+        staff: dict = Depends(require_staff),
+        limit: int = Query(80, ge=1, le=5000),
+    ) -> list:
         del staff
-        return boards.reel_timeline()
+        return boards.reel_timeline(limit)
 
     @router.post("/api/studio/push")
     def studio_push(body: PushBody, staff: dict = Depends(require_staff)) -> dict:
@@ -62,19 +66,30 @@ def build_router(settings: Settings):
             return preview.run(con, body.hex_body)
 
     @router.get("/api/studio/on-air")
-    def studio_on_air(staff: dict = Depends(require_staff)) -> list:
+    def studio_on_air(
+        staff: dict = Depends(require_staff),
+        limit: int = Query(120, ge=1, le=5000),
+    ) -> list:
         del staff
-        return boards.on_air()
+        return boards.on_air(limit)
 
     @router.get("/api/studio/scrap")
-    def studio_scrap(staff: dict = Depends(require_staff)) -> list:
+    def studio_scrap(
+        staff: dict = Depends(require_staff),
+        limit: int = Query(80, ge=1, le=5000),
+    ) -> list:
         del staff
-        return boards.scrap_pile()
+        return boards.scrap_pile(limit)
 
     @router.get("/api/studio/power")
     def studio_power(staff: dict = Depends(require_staff)) -> list:
         del staff
         return boards.power_needles()
+
+    @router.get("/api/studio/stats")
+    def studio_stats(staff: dict = Depends(require_staff)) -> dict:
+        del staff
+        return boards.stats()
 
     return router
 
@@ -84,9 +99,32 @@ def create_app() -> FastAPI:
     BootDesk(settings).ensure()
     app = FastAPI(title="江岸发射台")
     app.state.settings = settings
+    app.add_middleware(TimingHeaderMiddleware)
     app.include_router(build_router(settings))
     _mount_page(app, settings.static_dir)
     return app
+
+
+class TimingHeaderMiddleware:
+    """纯 ASGI 计时头：X-RibWave-Ms 记录服务端处理墙钟，不给高频拒播路径
+    引入 BaseHTTPMiddleware 的流式通道开销。"""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        started = time.perf_counter()
+
+        async def send_wrapper(message) -> None:
+            if message.get("type") == "http.response.start":
+                elapsed = f"{(time.perf_counter() - started) * 1000:.2f}".encode("ascii")
+                message.setdefault("headers", []).append((b"x-ribwave-ms", elapsed))
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
 
 
 def _mount_page(app: FastAPI, static_dir: Path) -> None:

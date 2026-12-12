@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from pathlib import Path
 
 SCHEMA = """
@@ -99,7 +100,11 @@ CREATE INDEX IF NOT EXISTS ix_reels_time ON incoming_reels(received_at);
 CREATE INDEX IF NOT EXISTS ix_air_pi ON on_air_slots(pi_hex, aired_at);
 CREATE INDEX IF NOT EXISTS ix_session_exp ON session_tokens(expires_at);
 CREATE INDEX IF NOT EXISTS ix_power_site ON tx_power(site_code, sampled_at);
+CREATE INDEX IF NOT EXISTS ix_scrap_reason ON reject_pile(reason_code);
 """
+
+SCHEMA_VERSION = 1
+BUSY_TIMEOUT_MS = 10_000
 
 
 def row_dict(row: sqlite3.Row | None) -> dict | None:
@@ -108,17 +113,54 @@ def row_dict(row: sqlite3.Row | None) -> dict | None:
     return {key: row[key] for key in row.keys()}
 
 
+# 每个工作线程按库路径复用一条长连接：逐请求开关连接会在最后一条连接关闭时
+# 触发 WAL 检查点与刷盘（实测单笔 close 约 10ms），高频拒播中位耗时会被拖垮。
+# 事务边界仍由 DeskConnection 的 with 块 commit/rollback 保证，语义不变。
+_CONN_LOCAL = threading.local()
+
+
+def _thread_connections() -> dict[str, sqlite3.Connection]:
+    registry = getattr(_CONN_LOCAL, "by_path", None)
+    if registry is None:
+        registry = {}
+        _CONN_LOCAL.by_path = registry
+    return registry
+
+
 class DeskConnection:
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
         self._con: sqlite3.Connection | None = None
+        self._reused = False
+
+    def _open(self) -> sqlite3.Connection:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(self.path, timeout=BUSY_TIMEOUT_MS / 1000.0)
+        con.row_factory = sqlite3.Row
+        con.execute("PRAGMA foreign_keys = ON")
+        # 高频拒播下多个编码器并发推库：给写锁足够的等待，不靠把 500 抛给机房。
+        con.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+        # WAL 让看板读与废组/带轴写互不阻塞；NORMAL 下 WAL 提交不逐笔刷盘。
+        con.execute("PRAGMA journal_mode = WAL")
+        con.execute("PRAGMA synchronous = NORMAL")
+        version = int(con.execute("PRAGMA user_version").fetchone()[0] or 0)
+        if version < SCHEMA_VERSION:
+            # 建表只在新库/旧库升级时跑一次；热路径连接不再逐笔执行 DDL。
+            con.executescript(SCHEMA)
+            con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        return con
 
     def __enter__(self) -> DeskConnection:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._con = sqlite3.connect(self.path)
-        self._con.row_factory = sqlite3.Row
-        self._con.execute("PRAGMA foreign_keys = ON")
-        self._con.executescript(SCHEMA)
+        key = str(self.path)
+        registry = _thread_connections()
+        con = registry.get(key)
+        if con is None:
+            con = self._open()
+            registry[key] = con
+            self._reused = False
+        else:
+            self._reused = True
+        self._con = con
         return self
 
     def __exit__(self, exc_type, exc, tb) -> bool:
@@ -130,7 +172,7 @@ class DeskConnection:
             else:
                 self._con.rollback()
         finally:
-            self._con.close()
+            # 长连接留在线程本地复用；只解绑本上下文引用，不关闭底层连接。
             self._con = None
         return False
 

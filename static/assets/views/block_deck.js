@@ -18,6 +18,21 @@ window.BlockDeck = {
       if (!rows.length) return "这组没有交替频率";
       return rows.map((item) => item.label).join("  ");
     },
+    verdictClass() {
+      if (!this.preview) return "idle";
+      return this.preview.airable ? "go" : "stop";
+    },
+    verdictTitle() {
+      if (!this.preview) return "裁决针待命：先预览核对四块校验，或直接推进由机房裁决";
+      if (this.preview.airable) return "可播针亮绿：四块校验全过，判据无红灯，准予写入正式播出册";
+      const crc = (this.preview.reasons || []).find((r) => r.code === "CRC_FAIL");
+      if (crc) return "禁播针亮红：块校验失配（CRC_FAIL）——坏组禁入正式播出册，精准剥入废组匣";
+      const first = (this.preview.reasons || [])[0];
+      return "禁播针亮红：" + (first ? first.text : "判据未过") + "——不得入正式播出册";
+    },
+    crcRedCount() {
+      return this.blocks.filter((b) => !b.ok).length;
+    },
   },
   methods: {
     bitHint(block) {
@@ -30,9 +45,17 @@ window.BlockDeck = {
   template: `
     <section class="deck">
       <header class="deck-head">
-        <p class="eyebrow">RDS</p>
+        <p class="eyebrow">RDS · 组块作曲</p>
         <h2>{{ heading }}</h2>
       </header>
+      <div class="verdict" :class="verdictClass" role="status" aria-live="polite" data-testid="draft-verdict">
+        <span class="lamp"><i></i></span>
+        <div class="verdict-text">
+          <strong>{{ preview ? (preview.airable ? '可播针 · 绿' : '禁播针 · 红') : '裁决针 · 待裁' }}</strong>
+          <span>{{ verdictTitle }}</span>
+        </div>
+        <em class="verdict-crc" v-if="preview && crcRedCount">校验红块 {{ crcRedCount }}/4</em>
+      </div>
       <div class="composer">
         <label>带号</label>
         <input v-model="form.reel_no" maxlength="40" />

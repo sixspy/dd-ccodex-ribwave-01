@@ -7,6 +7,16 @@ from ribwave.repos.base import DeskConnection
 
 
 class ScrapRepo:
+    def count(self, con: DeskConnection) -> int:
+        row = con.one("SELECT COUNT(*) AS n FROM reject_pile")
+        return int(row["n"]) if row else 0
+
+    def count_by_reason(self, con: DeskConnection) -> dict[str, int]:
+        rows = con.all(
+            "SELECT reason_code, COUNT(*) AS n FROM reject_pile GROUP BY reason_code"
+        )
+        return {str(row["reason_code"]): int(row["n"]) for row in rows}
+
     def pile(
         self,
         con: DeskConnection,

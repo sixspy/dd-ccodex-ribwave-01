@@ -3,6 +3,7 @@ window.MeterRail = {
     power: { type: Array, default: () => [] },
     onAir: { type: Array, default: () => [] },
     scrap: { type: Array, default: () => [] },
+    stats: { type: Object, default: () => ({}) },
   },
   computed: {
     aired() {
@@ -15,6 +16,17 @@ window.MeterRail = {
         rows.push(slot);
       }
       return rows.slice(0, 40);
+    },
+    airTotal() {
+      return this.stats && this.stats.on_air_total ? this.stats.on_air_total : this.onAir.length;
+    },
+    scrapTotal() {
+      return this.stats && typeof this.stats.scrap_total === "number"
+        ? this.stats.scrap_total
+        : this.scrap.length;
+    },
+    crcTotal() {
+      return (this.stats && this.stats.crc_fail_total) || 0;
     },
   },
   methods: {
@@ -29,14 +41,14 @@ window.MeterRail = {
     },
   },
   template: `
-    <aside class="rail stack-rail">
+    <aside class="rail stack-rail" data-testid="right-rail">
       <section class="rail-block">
-        <header class="rail-head"><p class="eyebrow">右轨</p><h2>发射功率针</h2></header>
+        <header class="rail-head"><p class="eyebrow">右轨 · 物理针位</p><h2>发射功率针</h2></header>
         <div class="rail-scroll">
-          <article v-for="needle in power" :key="needle.site_code" class="needle" :class="{ hot: needle.over }">
+          <article v-for="needle in power" :key="needle.site_code" class="needle" :class="{ hot: needle.over }" :data-site="needle.site_code">
             <header>
               <strong>{{ needle.site_name }}</strong>
-              <span>{{ needle.alarm }}</span>
+              <span :class="{ alarmhot: needle.over || needle.alarm === '驻波偏高' }">{{ needle.alarm }}</span>
             </header>
             <div class="sub">{{ needle.needle_w }} / {{ needle.licensed_w }} 瓦 · 驻波 {{ needle.vswr }}</div>
             <div class="well"><span :style="{ width: width(needle) }"></span></div>
@@ -44,10 +56,13 @@ window.MeterRail = {
           <p v-if="!power.length" class="empty">功率板还没有针位</p>
         </div>
       </section>
-      <section class="rail-block">
-        <header class="rail-head"><h2>在播册</h2></header>
+      <section class="rail-block" data-testid="on-air-book">
+        <header class="rail-head">
+          <p class="eyebrow">账一 · 在播</p>
+          <h2>正式播出册 <span class="count-badge good" data-testid="on-air-count">{{ airTotal }}</span></h2>
+        </header>
         <div class="rail-scroll book-grid">
-          <article v-for="slot in aired" :key="slot.id" class="slot-card">
+          <article v-for="slot in aired" :key="slot.id" class="slot-card" :data-reel-id="slot.reel_id">
             <strong>{{ slot.call_name || slot.pi_hex }} · {{ slot.group_code }}</strong>
             <span class="sub">{{ slot.encoder_lane }} · {{ slot.pty_name }} {{ music(slot) }}</span>
             <span class="ps" v-if="slot.ps_assembled">节目名 {{ slot.ps_assembled }}</span>
@@ -59,11 +74,17 @@ window.MeterRail = {
           <p v-if="!aired.length" class="empty">正式播出册还是空的</p>
         </div>
       </section>
-      <section class="rail-block">
-        <header class="rail-head"><h2>废组匣</h2></header>
+      <section class="rail-block" data-testid="scrap-box">
+        <header class="rail-head">
+          <p class="eyebrow">账二 · 废组（CRC 拒入 {{ crcTotal }}）</p>
+          <h2>废组匣 <span class="count-badge bad" data-testid="scrap-count">{{ scrapTotal }}</span></h2>
+        </header>
         <div class="rail-scroll">
-          <article v-for="ticket in scrap" :key="ticket.id" class="scrap-card">
-            <strong>{{ ticket.reel_no || ('带轴 ' + ticket.reel_id) }}</strong>
+          <article v-for="ticket in scrap" :key="ticket.id" class="scrap-card" :data-reel-no="ticket.reel_no" :data-reason="ticket.reason_code">
+            <header class="scrap-head">
+              <strong>{{ ticket.reel_no || ('带轴 ' + ticket.reel_id) }}</strong>
+              <em class="reason-chip" :class="{ crc: ticket.reason_code === 'CRC_FAIL' }">{{ ticket.reason_code }}</em>
+            </header>
             <span class="ps">{{ ticket.reason_text }}</span>
           </article>
           <p v-if="!scrap.length" class="empty">废组匣是空的</p>

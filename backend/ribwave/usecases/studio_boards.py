@@ -20,6 +20,11 @@ from ribwave.repos.scrap_repo import ScrapRepo
 
 
 class StudioBoards:
+    # 已确立的 ribwave-01 路线（乙）：坏校验分组精准剥入废组匣，
+    # 同批合规分组照常入正式播出册；坏组永不入册。三面观测共用同一裁决口径。
+    ROUTE = "B_PRECISE_QUARANTINE"
+    POLICY = "CRC_FAIL_NEVER_ON_AIR"
+
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.reels = ReelRepo()
@@ -28,13 +33,13 @@ class StudioBoards:
         self.power = PowerRepo()
         self.programs = PiRepo()
 
-    def reel_timeline(self) -> list[dict]:
+    def reel_timeline(self, limit: int = 80) -> list[dict]:
         with DeskConnection(self.settings.db_path) as con:
-            return self.reels.list_recent(con)
+            return self.reels.list_recent(con, limit)
 
-    def on_air(self) -> list[dict]:
+    def on_air(self, limit: int = 120) -> list[dict]:
         with DeskConnection(self.settings.db_path) as con:
-            slots = self.air.list_recent(con)
+            slots = self.air.list_recent(con, limit)
             catalog = {row["pi_hex"]: row for row in self.programs.list_all(con)}
         ps_map, af_map, rt_map = _assemble(slots)
         view: list[dict] = []
@@ -51,13 +56,30 @@ class StudioBoards:
             view.append(slot.as_dict())
         return view
 
-    def scrap_pile(self) -> list[dict]:
+    def scrap_pile(self, limit: int = 80) -> list[dict]:
         with DeskConnection(self.settings.db_path) as con:
-            return [ticket.as_dict() for ticket in self.scrap.list_recent(con)]
+            return [ticket.as_dict() for ticket in self.scrap.list_recent(con, limit)]
 
     def power_needles(self) -> list[dict]:
         with DeskConnection(self.settings.db_path) as con:
             return [needle.as_dict() for needle in self.power.list_latest(con)]
+
+    def stats(self) -> dict:
+        """两本账的持久化计数，供验收把块校验面/播出册/废组匣捆在一起核对。"""
+        with DeskConnection(self.settings.db_path) as con:
+            reels_total = self.reels.count(con)
+            on_air_total = self.air.count(con)
+            scrap_total = self.scrap.count(con)
+            reasons = self.scrap.count_by_reason(con)
+        return {
+            "route": self.ROUTE,
+            "policy": self.POLICY,
+            "reels_total": reels_total,
+            "on_air_total": on_air_total,
+            "scrap_total": scrap_total,
+            "crc_fail_total": int(reasons.get("CRC_FAIL", 0)),
+            "reject_reasons": reasons,
+        }
 
 
 def _assemble(slots: list[AirSlot]) -> tuple[dict[str, PsBuffer], dict[str, AfPlan], dict[tuple[str, str], RtBuffer]]:

@@ -7,6 +7,10 @@ from ribwave.repos.base import DeskConnection
 
 
 class AirRepo:
+    def count(self, con: DeskConnection) -> int:
+        row = con.one("SELECT COUNT(*) AS n FROM on_air_slots")
+        return int(row["n"]) if row else 0
+
     def place(self, con: DeskConnection, fields: dict) -> AirSlot:
         cur = con.execute(
             """

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+
 from ribwave.config import Settings, isoformat, utc_now
 from ribwave.repos.air_repo import AirRepo
 from ribwave.repos.base import DeskConnection
@@ -16,6 +18,22 @@ LANES = {
     "备值": "备编码",
     "夜班": "监听编码",
 }
+
+# 同一库的推进临界区在进程内串行：左右两路编码器同时推同一坏块时，
+# 「校验裁决 → 带轴留痕 → 入册或废匣」整段不会交叉，SQLite 写锁也不会互顶。
+# 跨进程/多 worker 仍有 WAL + busy_timeout + 单事务提交兜底。
+_LOCKS_GUARD = threading.Lock()
+_PUSH_LOCKS: dict[str, threading.Lock] = {}
+
+
+def push_lock_for(db_path) -> threading.Lock:
+    key = str(db_path)
+    with _LOCKS_GUARD:
+        lock = _PUSH_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _PUSH_LOCKS[key] = lock
+        return lock
 
 
 class SubmitReel:
@@ -35,7 +53,7 @@ class SubmitReel:
             raise DeskFault(400, "带号太长")
         moment = when or isoformat(utc_now())
         remark = (note or "").strip()[:200]
-        with DeskConnection(self.settings.db_path) as con:
+        with push_lock_for(self.settings.db_path), DeskConnection(self.settings.db_path) as con:
             view = self.preview.run(con, hex_body)
             person = self.staff.get_by_badge(con, badge)
             lane = LANES.get(str(person["desk"]), "未排班") if person else "未排班"

@@ -2,8 +2,14 @@ window.ReelLane = {
   props: {
     reels: { type: Array, default: () => [] },
     selectedId: { type: Number, default: 0 },
+    total: { type: Number, default: null },
   },
   emits: ["pick"],
+  computed: {
+    totalCount() {
+      return this.total === null || this.total === undefined ? this.reels.length : this.total;
+    },
+  },
   methods: {
     label(verdict) {
       if (verdict === "aired") return "在播";
@@ -16,10 +22,10 @@ window.ReelLane = {
     },
   },
   template: `
-    <aside class="lane">
+    <aside class="lane" data-testid="timeline">
       <header class="lane-head">
         <p class="eyebrow">带轴</p>
-        <h2>入台时间线</h2>
+        <h2>带轴时间线 <span class="count-badge" data-testid="reels-count">{{ totalCount }}</span></h2>
       </header>
       <div class="lane-scroll">
         <button
